@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+    <head>
+            <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+            <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+            <style>
+                h1 { text-align: center; }
+                .botoes { text-align: center; margin-bottom: 20px; }
+                button { margin: 0 10px; min-width: 200px; }
+                #map { height: 1000px; width: 100%; background-color: #ddd;}
+                .bolinha{
+                    background-color: red;
+                    color: white;
+                    border-radius: 50%;
+                    width: 30px;
+                    text-align: center;
+                    
+                }
+            </style>
+    </head>
+    <body>
+        <h1>Teste Leaflet</h1>
+        <div class="botoes">
+            <button onclick="removeAllRectangles()">Remover todos os retangulos</button>
+            <button onclick="removeAllMarkers()">Remover todos os marcadores</button>
+            <button id="btnModoDesenho" onclick="alternarModoDesenho()">Modo desenho: desligado</button>
+            <button id="btnModoMarker" onclick="alternarModoMarker()">Modo marker: desligado</button>
+            <button onclick="exportarDados()">Exportar dados</button>
+
+
+        </div>
+        
+        <div id="map"></div>
+
+        <script> 
+            var retangulo;
+            var icone = L.divIcon({ html: '<div class="bolinha">5</div>' }) 
+            var map = L.map('map').setView([-30.0346, -51.2177], 13)
+            var contadorMarker = 0;
+            var contadorMarkerBackup= contadorMarker;
+
+            var grupoMarkers = L.layerGroup().addTo(map);
+            var grupoRectangles = L.layerGroup().addTo(map);
+            
+            var modoDesenho = false;
+            var modoMarker = false; 
+            var desenhando = false;
+            var primeiroClique = null;
+            var retanguloTemp = null;
+            var historico = []; 
+            var posicaoHistorico = -1; 
+            var primeiroMarkerSelecionado = null;
+
+            var caminho = [];
+            var grupoLinhas = L.layerGroup().addTo(map);
+            
+            inicializar();
+
+            document.addEventListener('keydown', function(e) {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+                    e.preventDefault();
+                    desfazerUltimaAcao();
+                }
+                if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'Z') {
+                    e.preventDefault();
+                    refazerUltimaAcao();
+                }
+            });
+
+            map.on('click', function(e){
+                console.log("Coordenadas do clique: " + e.latlng.lat + ", " + e.latlng.lng);
+                if (primeiroMarkerSelecionado) {
+                    primeiroMarkerSelecionado.setIcon(L.divIcon({ 
+                        html: '<div class="bolinha">' + primeiroMarkerSelecionado.numeroMarker + '</div>'
+                    }));
+                    primeiroMarkerSelecionado = null;
+                }
+                
+                
+                var lat = e.latlng.lat;
+                var lng = e.latlng.lng;
+                if(modoMarker){addMarker(lat, lng);}
+            })
+
+            map.on('mousedown', function(e) {
+                if (e.originalEvent.button === 2 && modoDesenho) { 
+                    desenhando = true;
+                    primeiroClique = [e.latlng.lat, e.latlng.lng];
+                    console.log("Iniciando desenho em: " + e.latlng.lat + ", " + e.latlng.lng);
+                }
+            });
+
+            map.on('mousemove', function(e) {
+                if (desenhando && primeiroClique) {
+                    if (retanguloTemp) {
+                        map.removeLayer(retanguloTemp);
+                    }
+                    var posicaoAtual = [e.latlng.lat, e.latlng.lng];
+                    retanguloTemp = L.rectangle([primeiroClique, posicaoAtual], {color: "blue", weight: 2, dashArray: "5, 5", fillOpacity: 0.2}).addTo(map);
+                    retanguloAreaCheck(retanguloTemp);
+                }
+            });
+
+            map.on('mouseup', function(e) {
+                if (desenhando && e.originalEvent.button === 2 && modoDesenho) {
+                    desenhando = false;
+                    var segundoClique = [e.latlng.lat, e.latlng.lng];
+                    addRectangleDrawed(primeiroClique, segundoClique);
+                    if (retanguloTemp) {
+                        map.removeLayer(retanguloTemp);
+                        retanguloTemp = null;
+                    }
+                    primeiroClique = null;
+                    console.log("Retângulo finalizado");
+                }
+            });
+
+            map.on('contextmenu', function(e) {
+                //e.preventDefault();
+});
+
+        
+            function addRectangleDrawed(cord1, cord2){
+                if (cord1 && cord2 && cord1.length === 2 && cord2.length === 2) {
+                    var area = [cord1, cord2];
+                    retangulo = L.rectangle(area, {color: "blue", weight: 1}).addTo(grupoRectangles);
+                  
+                    pushHistorico('rectangulo', retangulo);
+
+                    area = retanguloAreaCheck(retangulo);
+                    retangulo.bindTooltip("Area: " + area.toFixed(2) + " m²").openTooltip();
+                   
+                } else {
+                    alert("Erro ao desenhar retângulo");
+                }
+            }
+
+            function calcularAreaRetangulo(retangulo){
+                var bounds = retangulo.getBounds();
+                var nordeste = bounds.getNorthEast();
+                var sudoeste = bounds.getSouthWest();
+                var noroeste = bounds.getNorthWest(); 
+
+                var largura = noroeste.distanceTo(nordeste);
+                var altura = noroeste.distanceTo(sudoeste);
+                var area = largura * altura;
+                return area;
+            }   
+            function removeAllRectangles(){
+                if (grupoRectangles.getLayers().length === 0) {
+                    alert("Não há retângulos para remover!");
+                    return;
+                }
+                
+                var retangulosRemovidos = grupoRectangles.getLayers();
+                grupoRectangles.clearLayers();
+                retangulo = null;
+                alert("Área removida!");
+                
+                pushHistorico('removeAllRectangles', retangulosRemovidos);
+            }
+
+            function addMarker(lat, lng){
+                contadorMarker++;
+                var iconeDinamico = L.divIcon({ 
+                    html: '<div class="bolinha">' + contadorMarker + '</div>',
+                });
+                var marker;
+                marker = L.marker([lat, lng], {icon: iconeDinamico}).addTo(grupoMarkers);
+                marker.numeroMarker = contadorMarker;
+
+                marker.on('contextmenu', function(e) {
+                    grupoMarkers.removeLayer(marker);
+                    alert("Marker " + marker.numeroMarker + " removed");
+                });
+                marker.bindPopup("Olá " + marker.numeroMarker).openPopup();
+                
+                marker.on('click', function(e) {
+                    e.originalEvent.stopPropagation();
+                    
+                    if (primeiroMarkerSelecionado === null) {
+                        primeiroMarkerSelecionado = marker;
+                        marker.setIcon(L.divIcon({ 
+                            html: '<div class="bolinha" style="border: 2px solid yellow;">' + marker.numeroMarker + '</div>'
+                        }));
+                    } else {
+                        desenharLinha(primeiroMarkerSelecionado, marker);
+                        
+                        primeiroMarkerSelecionado.setIcon(L.divIcon({ 
+                            html: '<div class="bolinha">' + primeiroMarkerSelecionado.numeroMarker + '</div>'
+                        }));
+                        primeiroMarkerSelecionado = null;
+                    }
+                });
+                
+                pushHistorico('marker', marker);
+            }
+
+            function pushHistorico(tipo, objeto) {
+                posicaoHistorico++;
+                historico = historico.slice(0, posicaoHistorico); 
+                historico.push({ tipo: tipo, objeto: objeto });
+            }
+
+            function removeAllMarkers(lat, lng){
+                if (grupoMarkers.getLayers().length === 0) {
+                    alert("Não há marcadores para remover!");
+                    return;
+                }
+                
+                var marcadoresRemovidos = grupoMarkers.getLayers();
+                
+                grupoMarkers.clearLayers();
+                alert("Markers cleared");
+                
+                pushHistorico('removeAllMarkers', marcadoresRemovidos);
+                contadorMarkerBackup = contadorMarker;
+                contadorMarker = 0;
+            }
+
+            function alternarModoDesenho(){
+                modoDesenho = !modoDesenho;
+                document.getElementById('btnModoDesenho').textContent = 
+                    modoDesenho ? 'Modo desenho: ligado' : 'Modo desenho: desligado';
+            }
+
+            function alternarModoMarker(){
+                modoMarker = !modoMarker;
+                document.getElementById('btnModoMarker').textContent = 
+                    modoMarker ? 'Modo marker: ligado' : 'Modo marker: desligado';
+            }
+
+            function desenharLinha(marker1, marker2){
+                var linha = L.polyline([marker1.getLatLng(), marker2.getLatLng()], {color: 'red', weight: 2}).addTo(grupoLinhas);
+                pushHistorico('linha', linha);
+                var metros = distanciaLinha(marker1, marker2);
+                linha.bindPopup("Distância: " + metros.toFixed(2) + " m").openPopup();
+
+            }
+
+            function retanguloAreaCheck(retangulo){
+                var area = calcularAreaRetangulo(retangulo);
+                if (area > 1000000000){
+                    retangulo.setStyle({color: 'red'});
+                }
+                else if (area > 200000000){
+                    retangulo.setStyle({color: 'green'});
+                } else {
+                    retangulo.setStyle({color: 'blue'});
+                }
+                return area;
+            }
+            function distanciaLinha(marker1, marker2){
+                var p1 = marker1.getLatLng();
+                var p2 = marker2.getLatLng();
+                var metros = p1.distanceTo(p2);
+                return metros;
+            }
+
+            function exportarDados(){
+                var dados = {
+                    markers: [],
+                    rectangulos: [],
+                    linhas: []
+                };
+
+                grupoMarkers.eachLayer(function(marker) {
+                    var latlng = marker.getLatLng();
+                    dados.markers.push({
+                        numero: marker.numeroMarker,
+                        latitude: latlng.lat,
+                        longitude: latlng.lng
+                    });
+                });
+
+                grupoRectangles.eachLayer(function(rect) {
+                    var bounds = rect.getBounds();
+                    var nordeste = bounds.getNorthEast();
+                    var sudoeste = bounds.getSouthWest();
+                    dados.rectangulos.push({
+                        nordeste: {
+                            latitude: nordeste.lat,
+                            longitude: nordeste.lng
+                        },
+                        sudoeste: {
+                            latitude: sudoeste.lat,
+                            longitude: sudoeste.lng
+                        }
+                    });
+                });
+
+                grupoLinhas.eachLayer(function(linha) {
+                    var pontos = linha.getLatLngs();
+                    var pontosArray = [];
+                    pontos.forEach(function(ponto) {
+                        pontosArray.push({
+                            latitude: ponto.lat,
+                            longitude: ponto.lng
+                        });
+                    });
+                    dados.linhas.push({
+                        pontos: pontosArray
+                    });
+                });
+
+                var jsonString = JSON.stringify(dados, null, 2);
+                var blob = new Blob([jsonString], { type: 'application/json' });
+                var url = URL.createObjectURL(blob);
+                var a = document.createElement('a');
+                a.href = url;
+                a.download = 'mapa_' + new Date().getTime() + '.json';
+                a.click();
+                
+                console.log('Dados exportados:', dados);
+            }
+
+            function desfazerUltimaAcao(){
+                if (posicaoHistorico < 0) return;
+                
+                var acao = historico[posicaoHistorico];
+                if (acao.tipo === 'marker') {
+                    grupoMarkers.removeLayer(acao.objeto);
+                } else if (acao.tipo === 'rectangulo') {
+                    grupoRectangles.removeLayer(acao.objeto);
+                } else if (acao.tipo === 'linha') {
+                    grupoLinhas.removeLayer(acao.objeto);
+                } else if (acao.tipo === 'removeAllMarkers') {
+                    acao.objeto.forEach(function(marker) {
+                        grupoMarkers.addLayer(marker);
+                        contadorMarker = contadorMarkerBackup;
+                    });
+                } else if (acao.tipo === 'removeAllRectangles') {
+                    acao.objeto.forEach(function(rect) {
+                        grupoRectangles.addLayer(rect);
+                    });
+                }
+                posicaoHistorico--;
+                console.log('Desfez - Posição:', posicaoHistorico);
+            }
+
+            function refazerUltimaAcao(){
+                if (posicaoHistorico >= historico.length - 1) return;
+                
+                posicaoHistorico++;
+                var acao = historico[posicaoHistorico];
+                if (acao.tipo === 'marker') {
+                    acao.objeto.addTo(grupoMarkers);
+                } else if (acao.tipo === 'rectangulo') {
+                    acao.objeto.addTo(grupoRectangles);
+                } else if (acao.tipo === 'linha') {
+                    acao.objeto.addTo(grupoLinhas);
+                } else if (acao.tipo === 'removeAllMarkers') {
+                    grupoMarkers.clearLayers();
+                } else if (acao.tipo === 'removeAllRectangles') {
+                    grupoRectangles.clearLayers();
+                }
+                console.log('Refez - Posição:', posicaoHistorico);
+            }
+
+            function inicializar(){
+                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map)
+                addMarker(-30.0346, -51.1777);
+                addMarker(-30.0546, -51.2177);
+                addMarker(-30.0146, -51.2177);
+                addRectangleDrawed([-30.040, -51.225], [-30.030, -51.210]);
+            }
+        
+        </script>
+    </body>
+</html>
